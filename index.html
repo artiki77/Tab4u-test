@@ -1,0 +1,182 @@
+
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tab4u Search Test</title>
+
+<style>
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: #0b0d14;
+  color: #f4f5f8;
+  font-family: Arial, sans-serif;
+  padding: 25px 18px;
+}
+
+.container {
+  max-width: 600px;
+  margin: 70px auto;
+}
+
+h1 {
+  font-size: 32px;
+  margin-bottom: 8px;
+}
+
+.subtitle {
+  color: #9298a8;
+  margin-bottom: 35px;
+  line-height: 1.6;
+}
+
+.search-box {
+  display: flex;
+  gap: 10px;
+  background: #171b27;
+  border: 1px solid #303648;
+  border-radius: 14px;
+  padding: 8px;
+}
+
+input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: white;
+  font-size: 17px;
+  padding: 12px;
+}
+
+button {
+  background: #7967ed;
+  color: white;
+  border: none;
+  border-radius: 10px;
+  padding: 0 22px;
+  font-size: 15px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: .5;
+}
+
+.status {
+  margin-top: 25px;
+  background: #171b27;
+  border-radius: 12px;
+  padding: 18px;
+  color: #b6bdce;
+  line-height: 1.7;
+  display: none;
+}
+
+.result {
+  margin-top: 15px;
+  padding: 18px;
+  background: #171b27;
+  border: 1px solid #303648;
+  border-radius: 12px;
+  display: none;
+}
+
+.result a {
+  color: #a99bff;
+  text-decoration: none;
+  display: inline-block;
+  margin-top: 12px;
+}
+
+.small {
+  font-size: 12px;
+  color: #737d91;
+  margin-top: 30px;
+}
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+  <h1>🎸 Tab4u Search</h1>
+
+  <div class="subtitle">
+    בדיקת מנוע חיפוש שירים חיצוני עבור JamRoom.
+    כתוב שם שיר ונחפש אותו במאגר של Tab4u.
+  </div>
+
+  <form id="searchForm">
+    <div class="search-box">
+      <input
+        id="songInput"
+        type="search"
+        placeholder="שם השיר או האמן..."
+        autocomplete="off"
+        required
+      >
+      <button type="submit">חפש</button>
+    </div>
+  </form>
+
+  <div class="status" id="status"></div>
+
+  <div class="result" id="result">
+    <strong>החיפוש מוכן</strong>
+    <div id="queryText"></div>
+    <a id="searchLink" href="#" target="_blank"
+       rel="noopener noreferrer">
+      פתח תוצאות חיפוש ב-Tab4u ←
+    </a>
+  </div>
+
+  <div class="small">
+    JAMROOM · EXTERNAL SONG SEARCH TEST
+  </div>
+
+</div>
+
+<script>
+const form = document.getElementById("searchForm");
+const input = document.getElementById("songInput");
+const statusBox = document.getElementById("status");
+const resultBox = document.getElementById("result");
+const queryText = document.getElementById("queryText");
+const searchLink = document.getElementById("searchLink");
+
+form.addEventListener("submit", function(e) {
+  e.preventDefault();
+
+  const song = input.value.trim();
+
+  if (!song) return;
+
+  // Search only within Tab4u song pages
+  const query = "site:tab4u.com/tabs/songs " + song;
+
+  const url =
+    "https://www.google.com/search?q=" +
+    encodeURIComponent(query);
+
+  statusBox.style.display = "block";
+  statusBox.textContent =
+    "החיפוש נבנה בהצלחה. פתח את תוצאות החיפוש כדי לבדוק התאמות.";
+
+  queryText.textContent = "מילת חיפוש: " + song;
+
+  searchLink.href = url;
+
+  resultBox.style.display = "block";
+});
+</script>
+
+</body>
+</html>
