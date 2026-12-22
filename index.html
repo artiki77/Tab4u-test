@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JamRoom</title>
+<style>
+  :root{color-scheme:light dark}
+  body{max-width:700px;margin:0 auto;padding:16px;font:18px system-ui,sans-serif}
+  input,button{font:inherit;padding:10px;margin:4px 0;box-sizing:border-box}
+  .wide{width:100%}
+  img{width:100%;margin-bottom:8px;background:#fff}
+</style>
+</head>
+<body>
+<h1>JamRoom</h1>
+<div id="lobby">
+  <button id="create" class="wide">פתיחת חדר חדש</button>
+  <input id="code" class="wide" placeholder="קוד חדר">
+  <button id="join" class="wide">הצטרפות</button>
+  <a href="upload.html">העלאת שירים</a>
+</div>
+<div id="room" hidden>
+  <p id="info"></p>
+  <div id="song"></div>
+  <h2>הצעות</h2>
+  <div id="suggestions"></div>
+  <h2>ספריית שירים</h2>
+  <input id="q" type="search" class="wide" placeholder="חיפוש">
+  <div id="library"></div>
+</div>
+<p id="msg"></p>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="config.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const fail = e => $('msg').textContent = 'שגיאה: ' + e.message;
+let songs = [], room = {suggestions: []}, ref, isAdmin, shown;
+
+async function enter(code) {
+  const uid = await signedIn;
+  ref = db.collection('pdfRooms').doc(code);
+  if (!(await ref.get()).exists) return $('msg').textContent = 'החדר לא נמצא';
+  history.replaceState(null, '', '?room=' + code);
+  $('msg').textContent = '';
+  $('lobby').hidden = true;
+  $('room').hidden = false;
+  ref.onSnapshot(snap => {
+    room = snap.data();
+    isAdmin = room.admin === uid;
+    $('info').textContent = 'קוד החדר: ' + code + (isAdmin ? ' (אתם המנהלים)' : '');
+    render();
+    showSong(room.song).catch(fail);
+  }, fail);
+  db.collection('pdfSongs').orderBy('title').onSnapshot(snap => {
+    songs = snap.docs.map(d => ({id: d.id, ...d.data()}));
+    render();
+  }, fail);
+}
+
+function pick(id) {
+  const change = isAdmin
+    ? {song: id, suggestions: firebase.firestore.FieldValue.arrayRemove(id)}
+    : {suggestions: firebase.firestore.FieldValue.arrayUnion(id)};
+  ref.update(change).catch(fail);
+}
+
+function button(s) {
+  const b = el('button', (isAdmin ? 'הצגה: ' : 'הצעה: ') + s.title, () => pick(s.id));
+  b.className = 'wide';
+  return b;
+}
+
+function render() {
+  const q = $('q').value.trim();
+  $('library').replaceChildren(...songs.filter(s => s.title.includes(q)).map(button));
+  $('suggestions').replaceChildren(
+    ...songs.filter(s => room.suggestions.includes(s.id)).map(button));
+}
+$('q').oninput = render;
+
+async function showSong(id) {
+  if (!id || id === shown) return;
+  shown = id;
+  const songRef = db.collection('pdfSongs').doc(id);
+  const song = (await songRef.get()).data();
+  const pages = await Promise.all(Array.from({length: song?.pages || 0},
+    (_, n) => songRef.collection('pages').doc(String(n)).get()));
+  if (shown !== id) return;
+  if (!song) return $('song').replaceChildren();
+  $('song').replaceChildren(el('h2', song.title), ...pages.map(p => {
+    const img = el('img');
+    img.src = p.data().img;
+    img.alt = song.title;
+    return img;
+  }));
+  scrollTo(0, 0);
+}
+
+$('create').onclick = async () => {
+  try {
+    const admin = await signedIn;
+    const code = Math.random().toString(36).slice(2, 8).toUpperCase();
+    await db.collection('pdfRooms').doc(code).set({admin, song: null, suggestions: []});
+    await enter(code);
+  } catch (e) { fail(e); }
+};
+$('join').onclick = () => {
+  const code = $('code').value.trim().toUpperCase();
+  if (code) enter(code).catch(fail);
+};
+const invited = new URLSearchParams(location.search).get('room');
+if (invited) enter(invited).catch(fail);
+</script>
+</body>
+</html>
