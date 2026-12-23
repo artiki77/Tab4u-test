@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>מינגל - שירים</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;700&family=Secular+One&display=swap">
+<link rel="stylesheet" href="theme.css">
+</head>
+<body>
+<header><h1>מינגל</h1><a href="index.html">חזרה</a></header>
+<div id="lock">
+  <input id="pw" type="password" inputmode="numeric" placeholder="סיסמה">
+  <button id="open">כניסה</button>
+</div>
+<div id="panel" hidden>
+  <input type="file" id="file" accept="application/pdf" multiple>
+  <div id="list"></div>
+  <button id="save" hidden>שמירת השירים</button>
+  <button id="toggle">ספריית שירים</button>
+  <div id="libBox" hidden>
+    <input id="q" type="search" placeholder="חיפוש שיר">
+    <div id="library"></div>
+  </div>
+</div>
+<p id="msg"></p>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="config.js"></script>
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc =
+  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+const $ = id => document.getElementById(id);
+let found = [];
+
+$('open').onclick = () => {
+  if ($('pw').value !== '1234') return $('msg').textContent = 'סיסמה שגויה';
+  $('lock').hidden = true;
+  $('panel').hidden = false;
+  $('msg').textContent = '';
+};
+
+async function findTitle(page) {
+  const items = (await page.getTextContent()).items.filter(i => i.str.trim());
+  if (!items.length) return null;
+  const sizes = items.map(i => i.height).sort((a, b) => a - b);
+  const median = sizes[Math.floor(sizes.length / 2)];
+  const top = items.filter(i => i.transform[5] > (page.view[1] + page.view[3]) / 2);
+  const max = Math.max(0, ...top.map(i => i.height));
+  if (max < median * 1.25) return null;
+  const y = top.find(i => i.height === max).transform[5];
+  const line = top.filter(i => Math.abs(i.transform[5] - y) < max / 2);
+  const rtl = line.some(i => /[\u0590-\u05FF]/.test(i.str)) ? -1 : 1;
+  return line.sort((a, b) => (a.transform[4] - b.transform[4]) * rtl)
+    .map(i => i.str.trim()).join(' ');
+}
+
+$('file').onchange = async e => {
+  found = [];
+  $('list').replaceChildren();
+  $('save').hidden = true;
+  try {
+    for (const file of e.target.files) {
+      $('msg').textContent = 'קורא: ' + file.name;
+      const pdf = await pdfjsLib.getDocument({data: await file.arrayBuffer(), isEvalSupported: false}).promise;
+      let song = null;
+      for (let n = 1; n <= pdf.numPages; n++) {
+        const page = await pdf.getPage(n);
+        const title = await findTitle(page);
+        if (title || !song) {
+          song = {title: title || file.name.replace(/\.pdf$/i, '') + ' ' + n, pages: []};
+          found.push(song);
+        }
+        song.pages.push(page);
+      }
+    }
+    showFound();
+    $('msg').textContent = 'בדקו את השמות ולחצו שמירה';
+  } catch (err) {
+    $('msg').textContent = 'לא הצלחתי לקרוא את הקובץ: ' + err.message;
+  }
+};
+
+function row(value, ...buttons) {
+  const div = el('div'), input = el('input');
+  div.className = 'row';
+  input.value = value;
+  div.append(input, ...buttons);
+  return [div, input];
+}
+
+function showFound() {
+  $('list').replaceChildren(...found.map(s => {
+    const [div, input] = row(s.title, el('button', '🗑️', () => {
+      found = found.filter(x => x !== s);
+      showFound();
+    }));
+    input.oninput = () => s.title = input.value;
+    return div;
+  }));
+  $('save').hidden = !found.length;
+}
+
+let library = [];
+async function loadLibrary() {
+  await signedIn;
+  const snap = await db.collection('pdfSongs').orderBy('title').get();
+  library = snap.docs.map(d => ({ref: d.ref, title: d.data().title}));
+  showLibrary();
+}
+
+function showLibrary() {
+  const q = $('q').value.trim();
+  $('library').replaceChildren(...library.filter(s => s.title.includes(q)).map(s => {
+    const save = el('button', '💾'), bin = el('button', '🗑️');
+    const [div, input] = row(s.title, save, bin);
+    save.onclick = () => run(async () => {
+      const title = input.value.trim();
+      if (!title) return;
+      await s.ref.update({title});
+      s.title = title;
+      $('msg').textContent = 'השם נשמר';
+    });
+    bin.onclick = () => confirm('למחוק את "' + s.title + '"?') && run(async () => {
+      // Pages are separate documents, so delete them before the song
+      for (const p of (await s.ref.collection('pages').get()).docs) await p.ref.delete();
+      await s.ref.delete();
+      library = library.filter(x => x !== s);
+      showLibrary();
+      $('msg').textContent = 'השיר נמחק';
+    });
+    return div;
+  }));
+}
+
+const run = task => task().catch(e => $('msg').textContent = 'שגיאה: ' + e.message);
+$('q').oninput = showLibrary;
+$('toggle').onclick = () => {
+  $('libBox').hidden = !$('libBox').hidden;
+  if (!$('libBox').hidden) run(loadLibrary);
+};
+
+// Each page is saved as a picture, kept under Firestore's 1MB document limit
+async function toImage(page) {
+  const viewport = page.getViewport({scale: 900 / page.getViewport({scale: 1}).width});
+  const c = el('canvas');
+  c.width = viewport.width;
+  c.height = viewport.height;
+  await page.render({canvasContext: c.getContext('2d'), viewport}).promise;
+  let quality = 0.7, img = c.toDataURL('image/jpeg', quality);
+  while (img.length > 900000 && quality > 0.3)
+    img = c.toDataURL('image/jpeg', quality -= 0.15);
+  c.width = c.height = 0; // frees memory on iPhone
+  return img;
+}
+
+// Keeps the iPhone screen on while saving
+let lock = null, saving = false;
+async function stayAwake() {
+  try { lock = await navigator.wakeLock.request('screen'); } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => {
+  if (saving && document.visibilityState === 'visible') stayAwake();
+});
+
+// Ignores spaces, punctuation, niqqud and upper/lower case
+const clean = text => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
+// A short code of the page text. Scanned pages have no text, so no code
+async function fingerprint(pages) {
+  let text = '';
+  for (const p of pages)
+    text += (await p.getTextContent()).items.map(i => i.str).join('');
+  text = clean(text);
+  if (text.length < 40) return null;
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function saveSong(s, title, print) {
+  const ref = db.collection('pdfSongs').doc();
+  const uploads = [];
+  for (const [n, page] of s.pages.entries())
+    uploads.push(ref.collection('pages').doc(String(n)).set({img: await toImage(page)}));
+  await Promise.all(uploads);
+  // Saved last, so a half-uploaded song never shows in the library
+  await ref.set({title, pages: s.pages.length, print});
+}
+
+$('save').onclick = async () => {
+  saving = true;
+  $('save').disabled = $('file').disabled = true;
+  stayAwake();
+  try {
+    await signedIn;
+    const saved = (await db.collection('pdfSongs').get()).docs.map(d => d.data());
+    const titles = new Set(saved.map(x => clean(x.title)));
+    const prints = new Set(saved.map(x => x.print).filter(Boolean));
+    // Names whose content can't be compared (saved without a text code)
+    const unknown = new Set(saved.filter(x => !x.print).map(x => clean(x.title)));
+    const skippedNames = [];
+    const queue = [...found], total = queue.length;
+    let done = 0, skipped = 0;
+    const progress = () => $('msg').textContent =
+      'טופלו ' + done + ' מתוך ' + total + '. השאירו את הדף פתוח';
+    progress();
+    // Three songs are saved at the same time
+    const worker = async () => {
+      while (queue.length) {
+        const s = queue.shift();
+        let title = s.title.trim() || 'שיר ' + Date.now();
+        const print = await fingerprint(s.pages);
+        let key = clean(title) || title;
+        if (prints.has(print) || (titles.has(key) && (!print || unknown.has(key)))) {
+          // Stays in the list, so it can be renamed and saved again
+          skipped++;
+          skippedNames.push(title);
+        } else {
+          // Same name but different text: a different song, so number it
+          const base = title;
+          for (let n = 2; titles.has(key); n++) {
+            title = base + ' (' + n + ')';
+            key = clean(title);
+          }
+          titles.add(key);
+          if (print) prints.add(print); else unknown.add(key);
+          await saveSong(s, title, print);
+          found = found.filter(x => x !== s);
+          showFound();
+        }
+        done++;
+        progress();
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    $('msg').textContent = 'נשמרו ' + (total - skipped) + ' שירים חדשים.' + (skipped
+      ? ' דולגו ' + skipped + ' כי כבר קיים שיר כזה: ' + skippedNames.join(', ') +
+        '. אם זה שיר אחר, שנו את שמו ברשימה ולחצו שמירה'
+      : '');
+    if (!$('libBox').hidden) await loadLibrary();
+  } catch (err) {
+    $('msg').textContent = 'השמירה נעצרה: ' + err.message + '. לחצו שמירה כדי להמשיך';
+  }
+  saving = false;
+  $('save').disabled = $('file').disabled = false;
+  if (lock) lock.release().catch(() => {});
+};
+</script>
+</body>
+</html>
